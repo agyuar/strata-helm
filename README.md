@@ -18,7 +18,7 @@ Born from an empirical migration log: [De 34 a 103 tok/s: la migración accident
 |---|---|
 | Kubernetes ≥ 1.27 | tested on MicroK8s (v1.35.x) |
 | NVIDIA GPU Operator / container runtime | `runtimeClassName: nvidia` |
-| hostPath data dir on the node | default `/var/lib/ollama/strata-data`, `type: Directory` (must exist) |
+| hostPath data dir on the node | default `/var/lib/strata-data`, `type: Directory` (must exist; override `dataDir` if your data lives elsewhere) |
 | nginx ingress | any class; annotations tuned for LLM streaming |
 
 ## Quick start
@@ -28,13 +28,13 @@ Born from an empirical migration log: [De 34 a 103 tok/s: la migración accident
 ```bash
 helm repo add fermosit https://harbor.fermosit.es/chartrepo/library
 helm repo update
-helm install my-strata fermosit/strata -n strata
+helm install my-strata fermosit/strata -n strata --create-namespace
 ```
 
 ### From the fermosit OCI registry (Harbor)
 
 ```bash
-helm install my-strata oci://harbor.fermosit.es/library/fermosit/strata -n strata
+helm install my-strata oci://harbor.fermosit.es/library/fermosit/strata -n strata --create-namespace
 ```
 
 ### From source
@@ -44,8 +44,8 @@ helm install my-strata oci://harbor.fermosit.es/library/fermosit/strata -n strat
 kubectl create namespace strata
 kubectl -n strata create secret generic strata-api-key --from-literal=API_KEY='***'
 
-# 2. Install
-helm install strata ./strata-helm -n strata
+# 2. Install (--create-namespace: the chart does NOT ship a Namespace object)
+helm install strata ./strata-helm -n strata --create-namespace
 
 # 3. Watch the model load (minutes; startupProbe allows up to 60 min)
 kubectl -n strata rollout status deploy/strata
@@ -60,8 +60,7 @@ Alternatively, let the chart create the secret at install time (value passed at
 runtime, not committed):
 
 ```bash
-helm install strata ./strata-helm -n strata \
-  --set namespace.create=true \
+helm install strata ./strata-helm -n strata --create-namespace \
   --set secret.create=true \
   --set-file secret.apiKey=/path/to/api-key.txt
 ```
@@ -79,7 +78,7 @@ for kind_resource in "deployment/strata" "service/strata" "ingress/strata-forwar
     meta.helm.sh/release-namespace=$NS \
     app.kubernetes.io/managed-by=Helm --overwrite
 done
-helm upgrade --install strata ./strata-helm -n $NS
+helm upgrade --install strata ./strata-helm -n $NS --create-namespace
 ```
 
 If the chart defaults match the live spec, helm adopts the resources and triggers
@@ -96,8 +95,12 @@ The model data lives in one directory mounted at `/data` (currently ~60 GiB on t
 # values.yaml (default)
 persistence:
   enabled: false
-dataDir: /var/lib/ollama/strata-data   # must exist on the node
+dataDir: /var/lib/strata-data   # must exist on the node
 ```
+
+The default is the clean, engine-named path. Deployments whose data already
+lives elsewhere override it — e.g. production `her` keeps its data under the
+legacy ollama directory and installs with `--set dataDir=/var/lib/ollama/strata-data`.
 
 Fast, zero-setup, correct for a homelab box — but it pins the pod to one machine: if the node dies or is replaced, the data (and the brain) go with it.
 
@@ -132,7 +135,7 @@ The chart renders a `PersistentVolumeClaim` and mounts it instead of the hostPat
 | `service.port` | `8080` | API port |
 | `resources` | `16Gi` req / `24Gi` lim | See memory note below |
 | `probes.*` | tuned for slow first load | startupProbe gates liveness/readiness |
-| `dataDir` | `/var/lib/ollama/strata-data` | hostPath holding model data (only when `persistence.enabled=false`) |
+| `dataDir` | `/var/lib/strata-data` | hostPath holding model data (only when `persistence.enabled=false`) |
 | `persistence.enabled` | `false` | `true` = PVC instead of hostPath (public clouds) |
 | `persistence.size` | `80Gi` | PVC size (model data ≈ 60 GiB + headroom) |
 | `persistence.storageClass` | `""` | StorageClass ("" = cluster default) |
@@ -140,7 +143,6 @@ The chart renders a `PersistentVolumeClaim` and mounts it instead of the hostPat
 | `persistence.existingClaim` | `""` | Bind a pre-provisioned PVC instead of creating one |
 | `secret.create` | `false` | Render a Secret from `secret.apiKey` (set at install time) |
 | `secret.name` / `secret.key` | `strata-api-key` / `API_KEY` | Existing secret to use |
-| `namespace.create` | `false` | Render the Namespace |
 | `ingress.enabled` | `true` | nginx ingress for long LLM streams |
 | `ingress.className` | `public` | Ingress class |
 | `ingress.hosts` | two nip.io hosts | Change to your DNS |
