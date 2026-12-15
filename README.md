@@ -31,6 +31,12 @@ helm repo update
 helm install my-strata fermosit/strata -n strata
 ```
 
+### From the fermosit OCI registry (Harbor)
+
+```bash
+helm install my-strata oci://harbor.fermosit.es/library/fermosit/strata -n strata
+```
+
 ### From source
 
 ```bash
@@ -139,8 +145,10 @@ faults). Don't lower the limit below what keeps the hot expert cache in RAM.
 
 Two distribution routes, same as the rest of the `library/fermosit` charts:
 
-1. **OCI (Harbor)**: `helm push strata-0.1.0.tgz oci://harbor.fermosit.es/library/fermosit`
-   → pull as `oci://harbor.fermosit.es/library/fermosit/strata`. (Not yet published at the time of writing.)
+1. **OCI (Harbor)** — published: `harbor.fermosit.es/library/fermosit/strata:0.1.0`
+   (digest `sha256:bca16f18…`). Push with `helm push strata-0.1.0.tgz oci://harbor.fermosit.es/library/fermosit`
+   (helm appends the chart name — pushing to `…/library/fermosit/strata` would create a duplicate `strata/strata`);
+   pull as `oci://harbor.fermosit.es/library/fermosit/strata`.
 2. **HTTP chartrepo (this is what ArtifactHub indexes)**: the `chartmuseum-bridge` deployment
    in k8s32 serves `https://harbor.fermosit.es/chartrepo/library` from a local PVC.
    Charts are loaded by copying the `.tgz` into the pod storage and restarting the pod
