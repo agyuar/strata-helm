@@ -145,7 +145,7 @@ faults). Don't lower the limit below what keeps the hot expert cache in RAM.
 
 Two distribution routes, same as the rest of the `library/fermosit` charts:
 
-1. **OCI (Harbor)** — published: `harbor.fermosit.es/library/fermosit/strata:0.1.0`
+1. **OCI (Harbor)** — published: `harbor.fermosit.es/library/fermosit/strata:0.1.1`
    (digest `sha256:bca16f18…`). Push with `helm push strata-0.1.0.tgz oci://harbor.fermosit.es/library/fermosit`
    (helm appends the chart name — pushing to `…/library/fermosit/strata` would create a duplicate `strata/strata`);
    pull as `oci://harbor.fermosit.es/library/fermosit/strata`.
@@ -156,7 +156,7 @@ Two distribution routes, same as the rest of the `library/fermosit` charts:
 
    ```bash
    export KUBECONFIG=/home/agent/.kube/config.k8s32
-   kubectl -n harbor cp strata-0.1.0.tgz <bridge-pod>:/chart_storage/strata-0.1.0.tgz
+   kubectl -n harbor cp strata-X.Y.Z.tgz <bridge-pod>:/chart_storage/strata-X.Y.Z.tgz
    kubectl -n harbor rollout restart deploy/chartmuseum-bridge
    # verify:
    helm repo add fermosit https://harbor.fermosit.es/chartrepo/library
