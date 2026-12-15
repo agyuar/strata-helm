@@ -1,0 +1,6 @@
+# Secrets
+.git/
+.gitignore
+*.tmp
+values-local.yaml
+values-secret.yaml

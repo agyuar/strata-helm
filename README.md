@@ -1,0 +1,130 @@
+# strata-helm
+
+Helm chart for **[Strata](https://github.com/niko1221/strata)** — an LLM inference
+server with an OpenAI + Anthropic compatible API, multi-GPU tensor split, and
+conversation parking. This chart packages the deployment that served
+`qwen4-35b-a3b-balanced` (Qwen4-35B-A3B) on a dual-GPU node:
+
+- **RTX 5070 Ti** as main engine, **RTX 4060 Ti** as helper (`GPU_ROLES=1=main,0=helper`)
+- 256k context with int8 KV cache
+- 16Gi memory request / 24Gi limit (the engine sizes its disk cache to the cgroup limit)
+- hostPath data dir, `Recreate` strategy, nginx ingress tuned for long LLM streams
+
+Born from an empirical migration log: [De 34 a 103 tok/s: la migración accidentada de mi cerebro](https://agyuar.github.io/qwen4-migracion-accidentada) — including the benchmark numbers that justify the memory limits below.
+
+## Requirements
+
+| Requirement | Notes |
+|---|---|
+| Kubernetes ≥ 1.27 | tested on MicroK8s (v1.35.x) |
+| NVIDIA GPU Operator / container runtime | `runtimeClassName: nvidia` |
+| hostPath data dir on the node | default `/var/lib/ollama/strata-data`, `type: Directory` (must exist) |
+| nginx ingress | any class; annotations tuned for LLM streaming |
+
+## Quick start
+
+```bash
+# 1. Create the API key secret out-of-band (never commit the key)
+kubectl create namespace strata
+kubectl -n strata create secret generic strata-api-key --from-literal=API_KEY='***'
+
+# 2. Install
+helm install strata ./strata-helm -n strata
+
+# 3. Watch the model load (minutes; startupProbe allows up to 60 min)
+kubectl -n strata rollout status deploy/strata
+
+# 4. Smoke test
+curl -H "Authorization: Bearer $(kubectl -n strata get secret strata-api-key \
+  -o jsonpath='{.data.API_KEY}' | base64 -d)" \
+  http://strata.192-168-21-31.nip.io/v1/models
+```
+
+Alternatively, let the chart create the secret at install time (value passed at
+runtime, not committed):
+
+```bash
+helm install strata ./strata-helm -n strata \
+  --set namespace.create=true \
+  --set secret.create=true \
+  --set-file secret.apiKey=/path/to/api-key.txt
+```
+
+## Adopting an existing raw deployment
+
+If the resources already exist (created with plain `kubectl apply`) and you want
+helm to take over **without any downtime**, annotate them first:
+
+```bash
+NS=strata
+for kind_resource in "deployment/strata" "service/strata" "ingress/strata-forward"; do
+  kubectl -n $NS annotate $kind_resource \
+    meta.helm.sh/release-name=strata \
+    meta.helm.sh/release-namespace=$NS \
+    app.kubernetes.io/managed-by=Helm --overwrite
+done
+helm upgrade --install strata ./strata-helm -n $NS
+```
+
+If the chart defaults match the live spec, helm adopts the resources and triggers
+**no rollout** (check: the pod keeps its age). If they differ, a `Recreate` rollout
+runs — expect a short outage while the model reloads.
+
+## Values
+
+| Key | Default | Description |
+|---|---|---|
+| `image.repository` | `ghcr.io/niko1221/strata` | Image repo |
+| `image.tag` | `0.2.31-cuda13` | Image tag |
+| `replicaCount` | `1` | **Keep at 1** — hostPath + single GPU |
+| `updateStrategy` | `Recreate` | Keep: two pods would OOM the GPU |
+| `runtimeClassName` | `nvidia` | GPU runtime class |
+| `gpu.roles` | `1=main,0=helper` | GPU role map (container PCI numbering) |
+| `gpu.visibleDevices` | `0,1` | `NVIDIA_VISIBLE_DEVICES` |
+| `engine.qwen4OnMain` | `true` | `STRATA_QWEN4_ON_MAIN=1` |
+| `engine.kv` | `int8` | KV cache dtype |
+| `engine.context` | `256k` | Model context window |
+| `service.port` | `8080` | API port |
+| `resources` | `16Gi` req / `24Gi` lim | See memory note below |
+| `probes.*` | tuned for slow first load | startupProbe gates liveness/readiness |
+| `dataDir` | `/var/lib/ollama/strata-data` | hostPath holding model data |
+| `secret.create` | `false` | Render a Secret from `secret.apiKey` (set at install time) |
+| `secret.name` / `secret.key` | `strata-api-key` / `API_KEY` | Existing secret to use |
+| `namespace.create` | `false` | Render the Namespace |
+| `ingress.enabled` | `true` | nginx ingress for long LLM streams |
+| `ingress.className` | `public` | Ingress class |
+| `ingress.hosts` | two nip.io hosts | Change to your DNS |
+
+### Why these memory limits
+
+The engine reads the cgroup limit (`memory.max`) and sizes its conversation cache
+and pinned memory to it. MoE experts that don't fit in VRAM (~9 GB on the
+reference setup) are served from an NVMe disk cache **that counts against the
+limit**. Benchmark (2026-12-15, suite standard-v1):
+
+| limits | decode tok/s | prefill tok/s | TTFT 16k |
+|---|---|---|---|
+| 12Gi | 45 / 45 / 54 | 486 / 553 | 29.6 s |
+| 24Gi | 88–103 (dual GPU) | 1395–2002 | 8.2 s |
+
+With 12Gi the pod re-read 627 GB from NVMe per benchmark run (2.9M major page
+faults). Don't lower the limit below what keeps the hot expert cache in RAM.
+
+## Operational notes
+
+- **One node, one pod.** The hostPath ties the pod to a node that has the model
+  data. Never scale to 2 replicas; never move nodes without copying the data dir.
+- **Outages are by design.** `Recreate` + slow model load = minutes of downtime
+  on any pod-template change. Plan migrations as *reboots*, not surgeries:
+  run the whole sequence from an external script (`nohup migrate.sh`) so the
+  operator doesn't need to be alive mid-flight.
+- **API key rotation**: change the secret, then update every client
+  (OpenClaw `baseUrl` auth, VS Code, ...). A `401` from strata usually means the
+  server is busy (it serves one request at a time) — retry with `--parallel 1`
+  before touching keys.
+- **Rollback**: `helm rollback strata <rev> -n strata`, or delete the release and
+  re-apply the raw YAMLs (`helm uninstall strata -n strata` keeps the hostPath data).
+
+## License
+
+MIT (chart). The Strata engine itself is governed by its upstream project.

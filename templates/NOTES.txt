@@ -1,0 +1,21 @@
+Strata {{ .Chart.AppVersion }} deployed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+{{- if .Values.ingress.enabled }}
+Endpoints (through the ingress):
+{{- range .Values.ingress.hosts }}
+  http://{{ .host }}/v1
+{{- end }}
+In-cluster: http://{{ include "strata.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}/v1
+{{- end }}
+
+The API key lives in secret "{{ .Values.secret.name }}" (key: {{ .Values.secret.key }}).
+Read it with:
+  kubectl -n {{ .Release.Namespace }} get secret {{ .Values.secret.name }} -o jsonpath='{.data.{{ .Values.secret.key }}}' | base64 -d
+
+Smoke test:
+  curl -H "Authorization: Bearer <API_KEY>" http://<endpoint>/v1/models
+
+Notes:
+  - The pod is tied to ONE node (hostPath {{ .Values.dataDir }}). Model load takes
+    minutes on first start; the startupProbe allows up to 60 min before giving up.
+  - Strategy is {{ .Values.updateStrategy }}: expect a short outage on image changes.

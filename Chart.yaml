@@ -1,0 +1,24 @@
+apiVersion: v2
+name: strata
+description: |
+  Strata LLM server (OpenAI + Anthropic compatible API) with multi-GPU tensor split.
+  Packages the deployment used to serve Qwen4-35B-A3B (qwen4-35b-a3b-balanced) on
+  a dual-GPU node (RTX 5070 Ti main + RTX 4060 Ti helper) inside MicroK8s.
+type: application
+version: 0.1.0
+appVersion: "0.2.31"
+keywords:
+  - llm
+  - inference
+  - gpu
+  - nvidia
+  - qwen
+  - openai
+home: https://agyuar.github.io/qwen4-migracion-accidentada
+sources:
+  - https://github.com/agyuar/strata-helm
+maintainers:
+  - name: AYA (AGyUAR)
+    email: aya@openclaw.ai
+annotations:
+  category: Infrastructure

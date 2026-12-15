@@ -1,0 +1,123 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "strata.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "strata.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "strata.selectorLabels" . | nindent 6 }}
+  # hostPath + single GPU host: two pods at once would corrupt data / OOM the GPU
+  strategy:
+    type: {{ .Values.updateStrategy }}
+  template:
+    metadata:
+      labels:
+        {{- include "strata.selectorLabels" . | nindent 8 }}
+      annotations:
+        {{- if .Values.secret.create }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- end }}
+    spec:
+      {{- with .Values.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      containers:
+        - name: strata
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["run"]
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+              protocol: TCP
+          env:
+            # Key clients must send (OpenClaw, VS Code...). Keep it in a secret.
+            - name: API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secret.name }}
+                  key: {{ .Values.secret.key }}
+            # Container GPU numbering = host PCI order, whatever the
+            # NVIDIA_VISIBLE_DEVICES order is. On the reference node:
+            # 0 = RTX 4060 Ti (helper), 1 = RTX 5070 Ti (main).
+            - name: GPU_ROLES
+              value: {{ .Values.gpu.roles | quote }}
+            {{- if .Values.engine.qwen4OnMain }}
+            # Qwen4 on the main strata engine (the one that splits across GPUs)
+            - name: STRATA_QWEN4_ON_MAIN
+              value: "1"
+            {{- end }}
+            - name: KV
+              value: {{ .Values.engine.kv | quote }}
+            # Native model context (trained up to 262144); int8 KV at 256k ≈ 2.6 GiB
+            - name: CONTEXT
+              value: {{ .Values.engine.context | quote }}
+            - name: PORT
+              value: {{ .Values.service.port | quote }}
+            - name: STRATA_IN_DOCKER
+              value: "1"
+            - name: STRATA_COMPONENTS_DIR
+              value: /opt/strata/components
+            - name: STRATA_INSTALL_DIR
+              value: /data/install
+            - name: XDG_STATE_HOME
+              value: /data/state
+            - name: XDG_CONFIG_HOME
+              value: /data/config
+            - name: HOME
+              value: /data/home
+            - name: NVIDIA_VISIBLE_DEVICES
+              value: {{ .Values.gpu.visibleDevices | quote }}
+            - name: NVIDIA_DRIVER_CAPABILITIES
+              value: {{ .Values.gpu.driverCapabilities | quote }}
+            - name: LANG
+              value: C.UTF-8
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: PYTHONNOUSERSITE
+              value: "1"
+          # The engine reads the cgroup limit (memory.max) and sizes the
+          # conversation cache + pinned memory to it. Experts that don't fit in
+          # VRAM (~9 GB) are read from the NVMe disk cache, which counts against
+          # the limit: with 12Gi they were re-read from NVMe and everything ran
+          # ~3x slower (benchmark 2026-12-15).
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          # First load (model conversion) can take a long time; until it passes,
+          # liveness/readiness don't act.
+          startupProbe:
+            exec:
+              command: [{{ .Values.probes.healthcheckCommand | quote }}]
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: {{ .Values.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          volumeMounts:
+            - name: strata-data
+              mountPath: /data
+      volumes:
+        - name: strata-data
+          hostPath:
+            path: {{ .Values.dataDir }}
+            type: Directory

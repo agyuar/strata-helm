@@ -1,0 +1,134 @@
+# ============================================================================
+# Strata Helm chart — defaults reproduce the production deployment on `her`
+# (MicroK8s, dual RTX: 5070 Ti main + 4060 Ti helper, hostPath data dir).
+#
+# ⚠️  IMPORTANT OPERATIONAL NOTES
+#  - The pod mounts a hostPath volume: it is tied to ONE node. The model data
+#    (~30+ GB) lives on the host, so upgrades/recreations reload from disk
+#    there — never schedule a second replica on another node.
+#  - strategy is Recreate on purpose: two pods would fight for the same GPU
+#    memory and the same hostPath. Downtime during an image change is expected
+#    (model conversion/load takes minutes; the startupProbe allows up to 60 min).
+#  - The API key is NOT in this chart by default. Use secret.create=false and
+#    point secret.name at a pre-existing secret (as in production), or set
+#    secret.apiKey via --set / an external secret manager at install time.
+#    Never commit a real key to a public repository.
+# ============================================================================
+
+nameOverride: "strata"
+
+image:
+  repository: ghcr.io/niko1221/strata
+  tag: 0.2.31-cuda13
+  pullPolicy: IfNotPresent
+
+replicaCount: 1
+# Recreate: single GPU host + hostPath volume → at most one pod at any time.
+updateStrategy: Recreate
+
+# MicroK8s GPU runtime class (nvidia container runtime). Set to "" to omit.
+runtimeClassName: nvidia
+
+# ----------------------------------------------------------------------------
+# GPU configuration
+# Container GPU numbering = host PCI order (0 = RTX 4060 Ti, 1 = RTX 5070 Ti
+# on the reference node), independent of NVIDIA_VISIBLE_DEVICES order.
+# ----------------------------------------------------------------------------
+gpu:
+  # Which GPU plays which role: <gpuId>=main,<gpuId>=helper
+  roles: "1=main,0=helper"
+  visibleDevices: "0,1"
+  driverCapabilities: "compute,utility"
+
+engine:
+  # Run Qwen4 on the main strata engine (the one that splits across GPUs),
+  # instead of strata-q4-lite.
+  qwen4OnMain: true
+  # KV cache dtype. int8 at 256k context ≈ 2.6 GiB.
+  kv: int8
+  # Native model context (trained up to 262144).
+  context: "256k"
+
+service:
+  type: ClusterIP
+  port: 8080
+
+# ----------------------------------------------------------------------------
+# Memory. The engine reads the cgroup limit (memory.max) and sizes its
+# conversation cache + pinned memory to it. Experts that don't fit in VRAM
+# (~9 GB) are read from the NVMe disk cache, which counts against the limit:
+# with 12Gi limits they were re-read from NVMe and everything ran ~3x slower
+# (benchmark 2026-12-15). 16Gi request: more does not fit on the reference node.
+# ----------------------------------------------------------------------------
+resources:
+  requests:
+    memory: 16Gi
+  limits:
+    memory: 24Gi
+
+# ----------------------------------------------------------------------------
+# Probes. First load (model conversion) can take a long time; the startupProbe
+# gates everything until it passes (360 × 10s = up to 60 minutes).
+# ----------------------------------------------------------------------------
+probes:
+  healthcheckCommand: /opt/strata/healthcheck.sh
+  startup:
+    periodSeconds: 10
+    timeoutSeconds: 10
+    failureThreshold: 360
+  readiness:
+    initialDelaySeconds: 120
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 30
+  liveness:
+    initialDelaySeconds: 300
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 5
+
+# Host directory that holds the model data (conversation park, component cache,
+# install dir). Must exist on the node (type: Directory).
+dataDir: /var/lib/ollama/strata-data
+
+# ----------------------------------------------------------------------------
+# API key secret.
+# Production default: an already-existing secret (created out-of-band).
+# secret.create=true renders a Secret from secret.apiKey — pass the key at
+# install time (--set-file or --set from a secrets manager), never commit it.
+# ----------------------------------------------------------------------------
+secret:
+  create: false
+  name: strata-api-key
+  key: API_KEY
+  apiKey: ""
+
+# ----------------------------------------------------------------------------
+# Namespace (only if it doesn't exist yet; in production it already does).
+# ----------------------------------------------------------------------------
+namespace:
+  create: false
+  name: strata
+
+# ----------------------------------------------------------------------------
+# Ingress (nginx, MicroK8s). Long LLM responses: no buffering, big timeouts,
+# large bodies (images in the prompt).
+# ----------------------------------------------------------------------------
+ingress:
+  enabled: true
+  className: public
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 1g
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+  hosts:
+    - host: strata.192-168-21-31.nip.io
+      paths:
+        - path: /
+          pathType: Prefix
+    - host: strata.192-168-84-33.nip.io
+      paths:
+        - path: /
+          pathType: Prefix
