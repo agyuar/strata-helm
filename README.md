@@ -23,6 +23,16 @@ Born from an empirical migration log: [De 34 a 103 tok/s: la migración accident
 
 ## Quick start
 
+### From the fermosit chartrepo (the route indexed by ArtifactHub)
+
+```bash
+helm repo add fermosit https://harbor.fermosit.es/chartrepo/library
+helm repo update
+helm install my-strata fermosit/strata -n strata
+```
+
+### From source
+
 ```bash
 # 1. Create the API key secret out-of-band (never commit the key)
 kubectl create namespace strata
@@ -124,6 +134,29 @@ faults). Don't lower the limit below what keeps the hot expert cache in RAM.
   before touching keys.
 - **Rollback**: `helm rollback strata <rev> -n strata`, or delete the release and
   re-apply the raw YAMLs (`helm uninstall strata -n strata` keeps the hostPath data).
+
+## Maintaining this chart (fermosit infra)
+
+Two distribution routes, same as the rest of the `library/fermosit` charts:
+
+1. **OCI (Harbor)**: `helm push strata-0.1.0.tgz oci://harbor.fermosit.es/library/fermosit`
+   → pull as `oci://harbor.fermosit.es/library/fermosit/strata`. (Not yet published at the time of writing.)
+2. **HTTP chartrepo (this is what ArtifactHub indexes)**: the `chartmuseum-bridge` deployment
+   in k8s32 serves `https://harbor.fermosit.es/chartrepo/library` from a local PVC.
+   Charts are loaded by copying the `.tgz` into the pod storage and restarting the pod
+   (chartmuseum keeps the index cached in memory):
+
+   ```bash
+   export KUBECONFIG=/home/agent/.kube/config.k8s32
+   kubectl -n harbor cp strata-0.1.0.tgz <bridge-pod>:/chart_storage/strata-0.1.0.tgz
+   kubectl -n harbor rollout restart deploy/chartmuseum-bridge
+   # verify:
+   helm repo add fermosit https://harbor.fermosit.es/chartrepo/library
+   helm search repo fermosit --versions
+   ```
+
+   ArtifactHub picks the chart up on its next scan of the repo (it scans the chartrepo
+   URL, not the OCI registry — last scan 2026-12-10, appears to run daily).
 
 ## License
 

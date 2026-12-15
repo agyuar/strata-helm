@@ -1,0 +1,2 @@
+# Build artifacts — published to Harbor/chartrepo, not to git
+*.tgz
