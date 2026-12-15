@@ -86,6 +86,35 @@ If the chart defaults match the live spec, helm adopts the resources and trigger
 **no rollout** (check: the pod keeps its age). If they differ, a `Recreate` rollout
 runs — expect a short outage while the model reloads.
 
+## Storage backends
+
+The model data lives in one directory mounted at `/data` (currently ~60 GiB on the reference box: weights + conversion + component cache). Two backends:
+
+### 1. hostPath (default — single physical node)
+
+```yaml
+# values.yaml (default)
+persistence:
+  enabled: false
+dataDir: /var/lib/ollama/strata-data   # must exist on the node
+```
+
+Fast, zero-setup, correct for a homelab box — but it pins the pod to one machine: if the node dies or is replaced, the data (and the brain) go with it.
+
+### 2. PVC (public clouds — EKS/GKE/AKS/anywhere with a CSI driver)
+
+```yaml
+persistence:
+  enabled: true
+  size: 80Gi            # >= model data (~60 GiB) + headroom
+  storageClass: gp3     # gp3 (EKS) | pd-ssd (GKE) | default (AKS) | ... — "" = cluster default
+  accessModes: [ReadWriteOnce]
+```
+
+The chart renders a `PersistentVolumeClaim` and mounts it instead of the hostPath. The pod can then be rescheduled to any node (in the volume's zone) and keeps its data across node replacements — the portable option for ephemeral cloud nodes. You can also point at a pre-provisioned volume with `persistence.existingClaim: <name>`.
+
+**First boot on an empty volume** re-downloads/re-converts the model from scratch. The startupProbe allows up to 60 min (`360 × 10s`); on slow cloud disks consider raising `probes.startup.failureThreshold`.
+
 ## Values
 
 | Key | Default | Description |
@@ -103,7 +132,12 @@ runs — expect a short outage while the model reloads.
 | `service.port` | `8080` | API port |
 | `resources` | `16Gi` req / `24Gi` lim | See memory note below |
 | `probes.*` | tuned for slow first load | startupProbe gates liveness/readiness |
-| `dataDir` | `/var/lib/ollama/strata-data` | hostPath holding model data |
+| `dataDir` | `/var/lib/ollama/strata-data` | hostPath holding model data (only when `persistence.enabled=false`) |
+| `persistence.enabled` | `false` | `true` = PVC instead of hostPath (public clouds) |
+| `persistence.size` | `80Gi` | PVC size (model data ≈ 60 GiB + headroom) |
+| `persistence.storageClass` | `""` | StorageClass ("" = cluster default) |
+| `persistence.accessModes` | `[ReadWriteOnce]` | PVC access modes |
+| `persistence.existingClaim` | `""` | Bind a pre-provisioned PVC instead of creating one |
 | `secret.create` | `false` | Render a Secret from `secret.apiKey` (set at install time) |
 | `secret.name` / `secret.key` | `strata-api-key` / `API_KEY` | Existing secret to use |
 | `namespace.create` | `false` | Render the Namespace |

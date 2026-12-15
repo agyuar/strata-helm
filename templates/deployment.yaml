@@ -118,6 +118,11 @@ spec:
               mountPath: /data
       volumes:
         - name: strata-data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (include "strata.fullname" .) }}
+          {{- else }}
           hostPath:
             path: {{ .Values.dataDir }}
             type: Directory
+          {{- end }}

@@ -88,8 +88,39 @@ probes:
     failureThreshold: 5
 
 # Host directory that holds the model data (conversation park, component cache,
-# install dir). Must exist on the node (type: Directory).
+# install dir). Only used when persistence.enabled=false. Must exist on the node
+# (type: Directory).
 dataDir: /var/lib/ollama/strata-data
+
+# ----------------------------------------------------------------------------
+# Storage backend.
+#
+# persistence.enabled=false (default, production `her`): hostPath volume on the
+#   node. Fast, zero-setup, but pins the pod to ONE physical machine — fine for
+#   a homelab box, wrong for ephemeral cloud nodes.
+#
+# persistence.enabled=true: PersistentVolumeClaim backed by a cloud disk
+#   (EBS on EKS, PersistentDisk on GKE, Azure Disk on AKS, …). The pod can be
+#   rescheduled to any node in the zone and keeps its data. Required for public
+#   clouds. Size it to the model data: the reference deployment holds ~60 GiB
+#   (weights + conversion + component cache), so 80Gi default leaves headroom.
+#
+# First boot on an EMPTY volume re-downloads/re-converts the model from scratch:
+# the startupProbe allows up to 60 min, but on slow cloud disks consider raising
+# probes.startup.failureThreshold.
+# ----------------------------------------------------------------------------
+persistence:
+  enabled: false
+  size: 80Gi
+  # "" = cluster default StorageClass; set e.g. gp3 (EKS), pd-standard/pd-ssd
+  # (GKE), default (AKS), or your local provisioner.
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  # Optional: bind to a pre-provisioned PVC instead of letting the chart create one.
+  existingClaim: ""
+  annotations: {}
+  labels: {}
 
 # ----------------------------------------------------------------------------
 # API key secret.
