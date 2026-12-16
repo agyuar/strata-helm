@@ -145,7 +145,7 @@ The chart renders a `PersistentVolumeClaim` and mounts it instead of the hostPat
 | `secret.name` / `secret.key` | `strata-api-key` / `API_KEY` | Existing secret to use |
 | `ingress.enabled` | `true` | nginx ingress for long LLM streams |
 | `ingress.className` | `public` | Ingress class |
-| `ingress.hosts` | two nip.io hosts | Change to your DNS |
+| `ingress.hosts` | two nip.io hosts + `strata.in.fermosit.es` | Change to your DNS |
 
 ### Why these memory limits
 

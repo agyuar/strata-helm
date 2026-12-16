@@ -157,3 +157,10 @@ ingress:
       paths:
         - path: /
           pathType: Prefix
+    # Public hostname: DNS CNAME → k8s32.fermosit.es (94.23.41.220), which
+    # passes the request through to this ingress (redirects/strata on ArgoCD).
+    # TLS terminates at k8s32; the hop to this node is plain HTTP over VPN.
+    - host: strata.in.fermosit.es
+      paths:
+        - path: /
+          pathType: Prefix
